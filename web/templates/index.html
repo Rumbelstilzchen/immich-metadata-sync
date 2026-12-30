@@ -373,6 +373,12 @@
             }
         }
 
+        function setLogsContent(content) {
+            const logsContent = document.getElementById('logs-content');
+            logsContent.textContent = content;
+            logsContent.scrollTop = logsContent.scrollHeight;
+        }
+
         async function refreshStatus() {
             try {
                 const response = await fetch('/api/status');
@@ -381,8 +387,7 @@
                 
                 const logsResponse = await fetch('/api/logs');
                 const logsData = await logsResponse.json();
-                document.getElementById('logs-content').textContent = 
-                    logsData.logs || 'No logs available';
+                setLogsContent(logsData.logs || 'No logs available');
                     
             } catch (error) {
                 console.error('Error refreshing status:', error);
@@ -448,7 +453,7 @@
                 
                 if (response.ok) {
                     showAlert('Sync completed successfully!', 'success');
-                    document.getElementById('logs-content').textContent = result.output || 'Sync completed';
+                    setLogsContent(result.output || 'Sync completed');
                 } else {
                     showAlert('Sync failed: ' + (result.error || 'Unknown error'), 'error');
                 }
