@@ -28,7 +28,7 @@ from exif import (ExifToolHelper, build_exif_args, check_exiftool,
                   execute_with_sidecar_and_msphoto, get_current_exif_values)
 from immich_ultra_sync import load_album_map
 # Import from local modules
-from utils import (load_last_successfull_run, save_last_successfull_run,
+from utils import (load_last_successful_run, save_last_successful_run,
                    set_log_level)
 
 # ==============================================================================
@@ -62,13 +62,15 @@ class DebugConfig(TypedDict):
 CONFIG: DebugConfig = {
     # Server Configuration
     "SERVER_IP": "192.168.2.56",  # IP address or hostname
-    "SERVER_PORT": 2283,  # Immich server port
-    "API_KEY": "KlIuJEtoGdSd0lZbfs6DtNINPFK4pCN4WA62u7fSrVw",  # Get this from Immich Settings > Account
-    #"API_KEY": "GgAv6npSlUTHCJKGsZEEXHIcI3ThcZB0p8sJBl7F8Jc",  # Get this from Immich Settings > Account
+    "SERVER_PORT": 2284,  # Immich server port
+    #"API_KEY": "KlIuJEtoGdSd0lZbfs6DtNINPFK4pCN4WA62u7fSrVw",  # Get this from Immich Settings > Account
+    "API_KEY": "GgAv6npSlUTHCJKGsZEEXHIcI3ThcZB0p8sJBl7F8Jc",  # Get this from Immich Settings > Account
     # Asset Configuration
-    "ASSET_ID": "e39c66e8-c0a7-4139-8b30-75bf06f51630",  # UUID of the asset to debug
+    #"ASSET_ID": "e39c66e8-c0a7-4139-8b30-75bf06f51630",  # UUID of the asset to debug
+    "ASSET_ID": "e987aaae-9262-43f1-82e3-29987f5b443c",  # UUID of the asset to debug
     # "FILE_PATH": r"C:\Users\Peter\PycharmProjects\immich-metadata-sync\foto_test\20230911_205936_P9110347.JPG",  # Local file path (used for writing EXIF)
     "FILE_PATH": r"Y:\temp_unsortiert\unterwasser\2026\10\immich_sync_test\20221009_142028_217.JPG",  # Local file path (used for writing EXIF)
+    #"FILE_PATH": r"Y:\temp_unsortiert\unterwasser\2026\10\immich_sync_test\20260823_152622.jpg",  # Local file path (used for writing EXIF)
     # Processing Modes (set to True to enable)
     "ENABLE_PEOPLE": True,
     "ENABLE_TAGS": True,
@@ -223,7 +225,7 @@ def main():
             return False
 
     current_runtime = datetime.now(timezone.utc).isoformat()
-    last_runtime = load_last_successfull_run(log_file)
+    last_runtime = load_last_successful_run(log_file)
     auth_header = {"x-api-key": api_key}
 
     try:
@@ -256,23 +258,24 @@ def main():
             log_file=log_file,
             filter_datetime=last_runtime,
         ):
-            filtered_batch = [
-                current_asset
-                for current_asset in asset_batch
-                if (
-                    current_asset.get("updatedAt", last_runtime) >= last_runtime
-                    or any(
-                        person.get("updatedAt", last_runtime) > last_runtime
-                        for person in current_asset.get("people", [])
+            if last_runtime is not None:
+                filtered_batch = [
+                    current_asset
+                    for current_asset in asset_batch
+                    if (
+                        current_asset.get("updatedAt", last_runtime) >= last_runtime
+                        or any(
+                            person.get("updatedAt", last_runtime) > last_runtime
+                            for person in current_asset.get("people", [])
+                        )
+                        or any(
+                            albdate > last_runtime
+                            for _, albdate in album_map.get(current_asset["id"], [])
+                        )
                     )
-                    or any(
-                        albdate > last_runtime
-                        for _, albdate in album_map.get(current_asset["id"], [])
-                    )
-                )
-            ]
-            if (nr_filtered := len(asset_batch) - len(filtered_batch)) > 0:
-                asset_batch = filtered_batch
+                ]
+                if (nr_filtered := len(asset_batch) - len(filtered_batch)) > 0:
+                    asset_batch = filtered_batch
             if not asset_batch:
                 continue
             for item in asset_batch:
@@ -396,7 +399,7 @@ def main():
     else:
         print(f"  ⚠ No EXIF changes needed, skipping write")
 
-    save_last_successfull_run(current_runtime, log_file)
+    save_last_successful_run(current_runtime, log_file)
     # Summary
     print(f"\n[7] Summary")
     print(f"  Asset ID: {asset_id}")
