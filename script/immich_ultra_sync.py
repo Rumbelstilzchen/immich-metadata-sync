@@ -539,6 +539,10 @@ def main() -> None:
                         person.get("updatedAt", last_runtime) > last_runtime
                         for person in current_asset.get("people", [])
                     )
+                    or any(
+                        albdate > last_runtime
+                        for _, albdate in album_map.get(current_asset["id"], [])
+                    )
                 )
             ]
             if (nr_filtered := len(asset_batch) - len(filtered_batch)) > 0:
