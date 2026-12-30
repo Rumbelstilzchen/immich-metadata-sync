@@ -1,5 +1,6 @@
 # Web interface dependencies
 flask>=3.0.0
+gunicorn
 requests
 tqdm
 pyyaml

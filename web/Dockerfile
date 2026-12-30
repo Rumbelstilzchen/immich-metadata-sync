@@ -26,11 +26,11 @@ EXPOSE 5000
 
 # Health check via the /health endpoint
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
-  CMD python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"
+  CMD python3 -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.getenv('FLASK_PORT', '5000') + '/health', timeout=5)"
 
-# Default: bind only to localhost; override FLASK_HOST=0.0.0.0 for Docker networking
+# Bind inside the container; publish only through a protected host/reverse proxy.
 ENV FLASK_HOST=0.0.0.0
 ENV FLASK_PORT=5000
 ENV FLASK_DEBUG=false
 
-CMD ["python3", "/app/web/web_interface.py"]
+CMD ["sh", "-c", "exec gunicorn --chdir /app/web --bind 0.0.0.0:${FLASK_PORT:-5000} --workers 1 --threads 4 --timeout 3700 web_interface:app"]
