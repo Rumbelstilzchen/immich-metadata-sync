@@ -1,97 +1,70 @@
-#  Immich Metadata Exif-Sync Tool
+# Immich Metadata Exif-Sync Tool
 
-Das Tool [immich-metadata-sync](https://github.com) ist ein spezialisiertes Python-Skript, das als Brücke dient, um in **Immich vorgenommene Änderungen** (wie Personentags, Zeitkorrekturen oder Geodaten) dauerhaft in die **physischen Bilddateien** zu schreiben.
+Das Tool liest Metadaten aus der Immich-API und schreibt ausgewählte Änderungen
+mit ExifTool zurück in die gemounteten Originaldateien. Vor dem ersten
+Schreiblauf ist ein wiederherstellbares Backup der Fotobibliothek erforderlich.
 
-## Kernfunktion
-Es extrahiert Metadaten aus der [Immich API](https://api.docs.immich.app) und schreibt diese mittels [ExifTool](https://exiftool.org) direkt in die Originaldateien oder Sidecars. Damit werden Informationen, die sonst nur innerhalb von Immich sichtbar wären, für externe Programme wie **Windows Explorer**, **IrfanView** oder **XnView** verfügbar.
+## Docker-Bereitstellung
 
----
+Die aktuelle Bereitstellung verwendet ausschließlich die Compose-Datei im
+Repository-Root [`docker-compose.yml`](../../docker-compose.yml) und
+[`web/Dockerfile`](../../web/Dockerfile). Das frühere Root-Dockerfile,
+`portainer-stack.yml` und `web/docker-compose.yml` gibt es nicht mehr.
 
-## 👍 Positive Punkte
-*   **Daten-Souveränität:** Manuelle Arbeit (z. B. Gesichtszuordnung, korrigierte Aufnahmedaten) wird direkt in der Datei gespeichert und bleibt unabhängig von der Immich-Datenbank erhalten.
-*   **Interoperabilität:** Ermöglicht einen nahtlosen Workflow zwischen der Immich-Weboberfläche und klassischen Desktop-Bildverwaltungsprogrammen.
-*   **Vermeidung von Lock-in:** Ein späterer Umzug zu anderen Diensten ist problemlos möglich, da die Metadaten Teil der Bilddatei werden.
-*   **Automatisierung:** Kann einfach als [Docker-Container](https://www.docker.com) oder Cronjob integriert werden, um die Bibliothek permanent synchron zu halten.
+1. `sync_config/immich-sync.yaml` neben der Compose-Datei erstellen:
 
-## ⚠️ Was zu beachten ist
-*   **Backup-Pflicht:** Da das Tool schreibend auf die Originale zugreift, ist ein aktuelles Backup der Library zwingend erforderlich.
-*   **Hash-Änderung:** Durch das Einbetten der Daten ändert sich der Datei-Hash. Dies kann bei Immich dazu führen, dass Dateien bei einem erneuten Scan als "verändert" erkannt werden.
-*   **Performance:** Das Umschreiben tausender Dateien via API und ExifTool ist rechenintensiv und beansprucht die Festplatten-I/O stark.
-*   **Entwicklungsstatus:** Da sich [Immich](https://github.com) schnell entwickelt, muss das Tool bei API-Änderungen zeitnah aktualisiert werden, um kompatibel zu bleiben.
+   ```yaml
+   IMMICH_INSTANCE_URL: "http://immich_server:2283"
+   IMMICH_API_KEY: "einen neuen API-Schlüssel einsetzen"
+   ```
 
+2. Sicherstellen, dass das externe Docker-Volume
+   `smb-docker-volume-fotos-test` vorhanden ist und die Fotobibliothek
+   schreibbar bereitstellt. Der aktuelle Mount ist
+   `/mnt/Bilder_fotos_test`; bei Änderungen müssen Volume und
+   `IMMICH_PHOTO_DIR` in der Compose-Datei zusammen angepasst werden.
+3. `FLASK_SECRET_KEY` über die Compose-Umgebung oder eine lokale `.env`-Datei
+   setzen. API- und Secret-Schlüssel niemals einchecken.
+4. Im Repository-Root starten:
 
-**Empfehlung:** Ideal für Nutzer des Standard-Uploads, die ihre Bilder auch lokal "sauber" verschlagwortet haben möchten.
+   ```bash
+   docker compose config
+   docker compose up -d --build
+   docker compose logs -f immich-metadata-sync-web
+   ```
 
----
+Die Oberfläche ist unter `http://localhost:8098` erreichbar. Der Host-Port ist
+auf localhost beschränkt, da die Weboberfläche keine Authentifizierung hat.
+Für Fernzugriff einen authentifizierten Reverse-Proxy verwenden. Der Sync wird
+manuell über die Oberfläche gestartet; Compose richtet keinen Zeitplan ein.
 
+Vor dem ersten Schreiblauf einen Trockenlauf durchführen. Das Medien-Volume ist
+schreibbar und Metadaten werden direkt in Dateien geändert. Nach einem
+erfolgreichen Schreiblauf kann ein Offline Assets Scan in Immich erforderlich
+sein.
 
-## 🛠 1. Vorbereitung auf dem Host
-Erstelle ein Verzeichnis für das Skript (z.B. `/home/user/immich-tools`) und speichere dort die `immich_ultra_sync.py`.
+## Lokale CLI-Nutzung
 
+ExifTool installieren, Python-Abhängigkeiten aus `requirements.txt` einrichten
+und `IMMICH_INSTANCE_URL` sowie `IMMICH_API_KEY` konfigurieren. Anschließend
+zunächst einen Trockenlauf starten:
 
-## 🐳 2. Image Build (Portainer / Docker)
-Erstelle ein neues Image `immich-metadata-sync:latest` in Portainer mit folgendem **Dockerfile:**
 ```bash
-FROM python:3.11-slim
-
-# Installiere nur notwendige Abhängigkeiten (ExifTool fuer Metadaten, curl für Tests)
-RUN apt-get update && apt-get install -y exiftool curl && \
-    pip install --no-cache-dir requests && \
-    rm -rf /var/lib/apt/lists/*  # Cache aufräumen für kleinere Images
-
-# Arbeitsverzeichnis setzen
-WORKDIR /app
-
-# Standardbefehl: Container läuft dauerhaft für interaktive Nutzung
-CMD ["sleep", "infinity"]
+python3 script/immich_ultra_sync.py --all --dry_run
 ```
 
+`--all` enthält Personen, GPS, Beschreibungen, Rating und Tags. Das Zeit-Modul
+ist derzeit deaktiviert; `--time` schreibt keine Datumsfelder. Dateivergleich
+und Überspringen bereits passender Werte erfolgen immer; `--only_new` ist
+lediglich aus Kompatibilitätsgründen vorhanden.
 
-## 📦 3. Container Deployment
-Erstelle den Container mit diesen Einstellungen:
-| Einstellung | Wert |
-|-------------|------|
-| **Image** | `immich-metadata-sync:latest` |
-| **Network** | `immich_default` (Muss im selben Netz wie Immich sein) |
-| **Env: `IMMICH_INSTANCE_URL`** | `http://immich_server:2283` (Ohne `/api` am Ende!) |
-| **Env: `IMMICH_API_KEY`** | Dein API-Key aus den Immich-Einstellungen (jeweils nur für einen Benutzer)  |
+## Hinweise
 
-
-### Volume Mappings (Bind-Mounts)
-- `Host: /home/user/immich-tools` → `Container: /app`
-- `Host: /pfad/zu/immich/library/UUID` → `Container: /library`
-
-## 🖥 4. Nutzung & Testbefehle
-Verbinde dich mit der Konsole des Containers in Portainer (/bin/sh).
-### A. Verbindungstest (API Check)
-Prüfe, ob der Container den Immich-Server erreicht:
-```bash
-curl -I -H "x-api-key: $IMMICH_API_KEY" "$IMMICH_INSTANCE_URL/asset"
-```
-Erwartetes Ergebnis: *`HTTP/1.1 200 OK`*
-### B. Library Check
-Prüfe, ob deine Fotos sichtbar sind:
-```bash
-ls -la /library
-```
-
-### C. Synchronisation starten
-Trockenlauf:
-```bash
-python3 immich_ultra_sync.py --all --dry_run
-```
-
-Vollständiger Lauf:
-```bash
-python3 immich_ultra_sync.py --all
-```
-
-Nur neue/ungetaggte Bilder (empfohlen):
-```bash
-python3 immich_ultra_sync.py --all --only_new
-```
-
-## ⚠️ Wichtige Hinweise
-1. **Immich-Refresh:** Nachdem das Skript gelaufen ist, erkennt Immich die Änderungen erst nach einem "Offline Assets Scan" (Administration -> Library).
-2. **Container-Name:** Stelle sicher, dass IMMICH_INSTANCE_URL den exakten Namen deines Immich-Server-Containers nutzt (z.B. immich_server).
-3. **Logdatei:** Die Ergebnisse findest du unter `/app/immich_ultra_sync.txt` (Mount anpassen, falls das Log persistent gespeichert werden soll).
+- `IMMICH_INSTANCE_URL` muss aus dem Container erreichbar sein (z. B.
+  `http://immich_server:2283` im gemeinsamen Docker-Netz).
+- `IMMICH_PHOTO_DIR` muss zum Container-Mount der Bibliothek passen.
+  `IMMICH_PATH_SEGMENTS` muss die Pfadtiefe nach diesem Mount korrekt
+  abbilden.
+- Die aktuelle Web-Compose-Datei ist kein Backup-Container: PostgreSQL-Client,
+  `rsync` und Backup-Ziel-Mounts fehlen. Für die separaten Skripte unter
+  `script/backup/` ist eine eigene Backup-Konfiguration erforderlich.

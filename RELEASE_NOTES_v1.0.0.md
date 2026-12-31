@@ -43,13 +43,13 @@ On repeat synchronizations:
 
 ```bash
 # Basic usage with change detection
-python3 immich_ultra_sync.py --all --only_new
+python3 script/immich_ultra_sync.py --all --only_new
 
 # Sync only specific metadata with change detection
-python3 immich_ultra_sync.py --people --gps --only_new
+python3 script/immich_ultra_sync.py --people --gps --only_new
 
 # Dry run to see what would change
-python3 immich_ultra_sync.py --all --only_new --dry_run
+python3 script/immich_ultra_sync.py --all --only_new --dry_run
 ```
 
 ### 📝 Example Output

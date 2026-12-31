@@ -1,5 +1,13 @@
 # Immich Backup Setup (LXC-optimiert)
 
+> **Legacy/separate deployment:** This guide describes a dedicated backup
+> container from an earlier setup. Its original Dockerfile and Compose stack
+> are no longer checked in. The current root `docker-compose.yml` runs only the
+> web sync interface and does not provide PostgreSQL client tools, `rsync`, or
+> backup mounts. Do not run this guide's build commands against the current
+> root Compose file; first provide a separate backup Dockerfile and Compose
+> service with the required packages, permissions, and mounts.
+
 ## Übersicht
 
 Dieses Setup ermöglicht vollständige Backups von Immich (Datenbank + Bilder) auf eine USB-Festplatte direkt aus dem `immich-metadata-sync` Container in einem Proxmox LXC-Container.

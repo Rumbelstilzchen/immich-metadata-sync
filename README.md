@@ -3,7 +3,7 @@
 **!** This tool requires the image editing program Immich.
 > Versioning note: see CHANGELOG.
 
-![Docker Pulls](https://img.shields.io/docker/pulls/germanlion67/immich-metadata-sync) ![Python Tests](https://github.com/germanlion67/immich-metadata-sync/actions/workflows/pytest.yml/badge.svg)
+![Python Tests](https://github.com/Rumbelstilzchen/immich-metadata-sync/actions/workflows/pytest.yml/badge.svg)
 
 ---
 
@@ -43,6 +43,7 @@ It extracts metadata from the [Immich API](https://api.docs.immich.app) and uses
   - [Web Interface](#-web-interface-v20)
   - [Command Line](#command-line-options)
     - [People](#people)
+    - [Tags](#tags)
     - [GPS](#gps)
     - [Captions](#captions)
     - [Time](#time)
@@ -59,16 +60,17 @@ It extracts metadata from the [Immich API](https://api.docs.immich.app) and uses
 
 `immich_ultra_sync.py` connects to your Immich instance with an API key, fetches asset metadata, maps Immich paths to the mounted library, and writes values into EXIF/XMP:
 
-- **People** → `XMP:Subject`, `IPTC:Keywords`, `XMP-iptcExt:PersonInImage`
+- **People** → `XMP-dc:Subject`, `IPTC:Keywords`, `XMP-digiKam:TagsList`, `XMP:HierarchicalSubject`
+- **Tags** → keywords and hierarchical XMP subjects
 - **GPS** → `GPSLatitude`, `GPSLongitude`, `GPSAltitude`
-- **Captions** → `XMP:Description`, `IPTC:Caption-Abstract`
-- **Time** → `AllDates` (DateTimeOriginal/CreateDate/ModifyDate), `XMP:CreateDate`, `XMP:ModifyDate`, `XMP:MetadataDate`, `IPTC:DateCreated`, `IPTC:TimeCreated`, `QuickTime:CreateDate`, `QuickTime:ModifyDate`, `FileCreateDate`, `FileModifyDate`, `XMP-photoshop:DateCreated`
-- **Rating** → `XMP:Rating`, `MicrosoftPhoto:Rating`, `Rating`, `RatingPercent` (star rating 0–5)
+- **Captions** → `XMP-dc:Description`, `EXIF:ImageDescription`, `IPTC:Caption-Abstract`
+- **Time** → currently disabled; the CLI accepts `--time` but no date fields are written
+- **Rating** → `Rating`, `RatingPercent` (star rating 0–5)
 - **Favorite** → `XMP:Label` (`Favorite`) — tracked independently from star rating
 - **Albums** → `XMP-iptcExt:Event`, `XMP:HierarchicalSubject` and `EXIF:UserComment` → Windows "Kommentare" (when `--albums` flag is used)
-- **Face Coordinates** → `RegionInfo` (MWG-RS XMP regions with bounding boxes, when `--face_coordinates` flag is used)
+- **Face Coordinates** → MWG-RS `RegionInfo` and MPRI `RegionInfoMP` regions (opt-in with `--face_coordinates`)
 
-The `--only_new` mode compares desired EXIF values with what is already on disk and skips files with no changes to reduce disk I/O.
+The sync compares desired values with the current file metadata before writing. This change detection is always performed; `--only_new` is retained for compatibility but does not enable a separate mode. Time synchronization is currently disabled in the implementation.
 
 ## Requirements
 
@@ -78,24 +80,20 @@ The `--only_new` mode compares desired EXIF values with what is already on disk 
   - `requests`
   - `tqdm` (optional, for progress bars)
   - `flask` (optional, for web interface)
+  - `gunicorn` (web container server)
 - Docker (optional, for containerized deployment)
 
 ## Installation
 
 ### 🐳 Using Docker
 
-The pre-built Docker image is available on Docker Hub: [germanlion67/immich-metadata-sync](https://hub.docker.com/r/germanlion67/immich-metadata-sync)
-
-**Pull the image:**
-```bash
-docker pull germanlion67/immich-metadata-sync:latest
-```
+This branch uses the root [`docker-compose.yml`](docker-compose.yml) to run the web interface. The only Dockerfile is [`web/Dockerfile`](web/Dockerfile); there is no separate root CLI Docker image definition. See the [runbook](runbook.md) for deployment steps. Previously published Docker Hub images may not contain the current branch.
 
 ### Local Installation
 
 1. Clone the repository:
 ```bash
-git clone https://github.com/germanlion67/immich-metadata-sync.git
+git clone https://github.com/Rumbelstilzchen/immich-metadata-sync.git
 cd immich-metadata-sync
 ```
 
@@ -113,14 +111,14 @@ brew install exiftool
 
 3. Install Python dependencies:
 ```bash
-pip install requests tqdm flask
+pip install -r requirements.txt
+pip install -r web/requirements.txt  # Optional web interface
 ```
 ## Configuration
 
-Set these environment variables (or provide a config file via `--config`). Supported config formats are:
-- INI (default `immich-sync.conf`)
-- `.env` files with `KEY=value` lines
-- JSON objects with keys matching the environment variables
+Set these environment variables or provide a config file with `--config`.
+Supported config formats are YAML, INI, `.env`, and JSON. The default file is
+`config/immich-sync.yaml`.
 
 | Variable | Description | Default |
 | --- | --- | --- |
@@ -140,8 +138,7 @@ Set these environment variables (or provide a config file via `--config`). Suppo
 
 ### 🌐 Web Interface (v2.0)
 
-Starting with v2.0, the web interface lives in its own dedicated [`/web`](web/) directory
-alongside a separate Dockerfile, Docker Compose file, and full documentation.
+The optional web interface lives in [`/web`](web/). Its Dockerfile is in that directory; deployment is defined once in the repository-root [`docker-compose.yml`](docker-compose.yml).
 
 ```bash
 # Install web dependencies
@@ -161,13 +158,12 @@ Configure the web server with environment variables:
 - `FLASK_PORT` - Port to run on (default: 5000)
 - `FLASK_HOST` - Host to bind to (default: 127.0.0.1 for localhost only)
 - `FLASK_DEBUG` - Enable debug mode (default: false)
-- `FLASK_SECRET_KEY` - Secret key for session security (recommended for production)
+- `FLASK_SECRET_KEY` - Required by the Compose stack; secret value, not web authentication
 
 **Security Notes:**
-- The web interface has no authentication - use only on trusted networks
-- Defaults to localhost (127.0.0.1) for security
-- For production use, consider running behind a reverse proxy with authentication
-- Sync operations run synchronously - best suited for smaller libraries or testing
+- The web interface has no authentication. The Compose stack binds its host port to localhost; use an authenticated reverse proxy before making it remotely reachable.
+- The Compose deployment uses Gunicorn. Local `python3 web/web_interface.py` is for development.
+- Sync requests run synchronously and are intended for manual, smaller-library runs.
 
 See **[web/README.md](web/README.md)** for the full web interface documentation,
 including Docker deployment and a CLI vs. Web comparison.  
@@ -175,146 +171,61 @@ German documentation: [web/doc/de/README.md](web/doc/de/README.md)
 
 ### Quick Start
 
-1. Build and run the Docker image as described in the [runbook](runbook.md).  
-2. Mount your Immich library into the container at `/library` (or set `PHOTO_DIR`).  
-3. Run the sync:  
-   ```bash
-   python3 script/immich_ultra_sync.py --all --only_new
-   ```
-4. Trigger an "Offline Assets Scan" in Immich to re-index updated files.
-
-### Using Docker Run
-
-Run the container directly with Docker:
-
-```bash
-docker run -d \
-  --name immich-metadata-sync \
-  -v /path/to/your/immich-library:/library \
-  -v /path/to/logs:/app/logs \
-  -e IMMICH_INSTANCE_URL=http://your-immich-instance:2283 \
-  -e IMMICH_API_KEY=your-api-key-here \
-  -e TZ=Europe/Berlin \
-  germanlion67/immich-metadata-sync:latest
-```
-
-### Using Docker Compose
-
-Create a `docker-compose.yml` file:
-
-```yaml
-version: '3.8'
-
-services:
-  immich-metadata-sync:
-    image: germanlion67/immich-metadata-sync:latest
-    container_name: immich-metadata-sync
-    volumes:
-      - /path/to/your/immich-library:/library
-      - ./logs:/app/logs
-    environment:
-      - IMMICH_INSTANCE_URL=http://your-immich-instance:2283
-      - IMMICH_API_KEY=your-api-key-here
-      - TZ=Europe/Berlin
-      - LOG_FILE=/app/logs/immich_ultra_sync.txt
-    restart: unless-stopped
-```
-
-If you need to set the environment variable yourself, the block `environment`containing must be replaced with `stack.env`
-```diff
--    environment:
--      - IMMICH_INSTANCE_URL=http://your-immich-instance:2283
--      - IMMICH_API_KEY=your-api-key-here
--      - TZ=Europe/Berlin
--      - LOG_FILE=/app/logs/immich_ultra_sync.txt
-
-+    env_file:
-+      - stack.env
-```
-
-
-```yaml
-#Environment variables - Advanced Mode
-IMMICH_INSTANCE_URL=http://your-immich-instance:2283
-IMMICH_API_KEY=your-api-key-here
-LOG_FILE=/app/logs/immich_ultra_sync.txt
-IMMICH_PHOTO_DIR=/library
-IMMICH_PATH_SEGMENTS=4
-TZ=Europe/Berlin
-
-# Datenbank-Verbindung für Backup (nur als Fallback)
-BACKUP_TARGET=/backup
-DB_HOST=immich_postgres
-DB_PORT=5432
-DB_USERNAME=postgres
-DB_PASSWORD=postgres
-DB_NAME=immich
-KEEP_BACKUPS=7
-DB_BACKUP_MAX_AGE_DAYS=5  # NEU! Warnung ab 5 Tagen
-
-```
-
-Then run:
-```bash
-docker-compose up -d
-```
-
+1. Configure `sync_config/immich-sync.yaml` with the Immich URL and API key.
+2. Set `FLASK_SECRET_KEY` in the Compose environment and ensure the external media volume in `docker-compose.yml` exists and is writable.
+3. Start the stack with `docker compose up -d --build` and open `http://localhost:8098`.
+4. Preview changes with a dry run before writing. After syncing, trigger an "Offline Assets Scan" in Immich to re-index updated files.
 
 ## Command Line Options
 
 ```bash
 # Sync all metadata including albums
-python3 immich_ultra_sync.py --all --albums
+python3 script/immich_ultra_sync.py --all --albums
 
 # Sync only people and albums
-python3 immich_ultra_sync.py --people --albums
+python3 script/immich_ultra_sync.py --people --albums
 
 # Preview what would be synced (dry_run)
-python3 immich_ultra_sync.py --all --albums --dry_run --only_new
+python3 script/immich_ultra_sync.py --all --albums --dry_run
 
 # Sync people names and face coordinates
-python3 immich_ultra_sync.py --people --face_coordinates
+python3 script/immich_ultra_sync.py --people --face_coordinates
 
 # Resume from previous run
-python3 immich_ultra_sync.py --all --resume
+python3 script/immich_ultra_sync.py --all --resume
 
 # Export statistics
-python3 immich_ultra_sync.py --all --export-stats json
+python3 script/immich_ultra_sync.py --all --export-stats json
 ```
 
 Common flags:
-- `--all` - Enable all modules (`people`, `gps`, `caption`, `time`, `rating`)
+- `--all` - Enable the main modes (`people`, `gps`, `caption`, `time`, `rating`, `tags`); time is currently a no-op
+- `--tags` - Sync Immich tags to keywords and hierarchical XMP fields
 - `--albums` - Sync album information to XMP metadata (opt-in, not included in `--all`)
 - `--face_coordinates` - Sync face bounding boxes as MWG-RS regions to XMP (opt-in, not included in `--all`)
 - `--dry_run` - Preview without writing
-- `--only_new` - Skip files that already have up-to-date metadata (no changes detected)
+- `--only_new` - Compatibility flag; change detection is always performed
 - `--resume` / `--clear-checkpoint` - Continue or reset progress
 - `--clear-album-cache` - Clear the album cache before running (forces fresh fetch from API)
 - `--export-stats json|csv` - Capture run statistics
 - `--log-level {DEBUG,INFO,WARNING,ERROR}` - Set logging verbosity
 
 
-### Understanding `--only_new`
+### Change detection
 
-The `--only_new` flag enables **change detection** to reduce unnecessary disk writes:
-
-**How it works:**
+Change detection runs for every sync, regardless of `--only_new`:
 1. Reads current EXIF/XMP values from the file
 2. Compares them with the desired values from Immich
 3. Only writes if differences are detected (e.g., Rating 0 → 4)
 
-**Use cases:**
-- ✅ **Repeated syncs:** Only update files when Immich metadata changes
-- ✅ **Performance:** Reduces disk I/O on large libraries
-- ❌ **First sync:** Not needed (all files will be updated anyway)
-
 **Example:**
 ```bash
-# Initial sync (all files updated)
-python3 immich_ultra_sync.py --all
+# Writes only fields whose values differ
+python3 script/immich_ultra_sync.py --all
 
-# Subsequent syncs (only changed files)
-python3 immich_ultra_sync.py --all --only_new
+# --only_new is accepted but does not change this behavior
+python3 script/immich_ultra_sync.py --all --only_new
+```
 
 ---
 
@@ -323,15 +234,16 @@ python3 immich_ultra_sync.py --all --only_new
 Syncing detected people writes person names (when available) into several metadata locations so other tools can pick them up.
 
 **XMP/IPTC/EXIF fields used:**
-- `XMP:Subject`
+- `XMP-dc:Subject` (values use the `Personen/` hierarchy)
 - `IPTC:Keywords`
-- `XMP-iptcExt:PersonInImage`
+- `XMP-digiKam:TagsList`
+- `XMP:HierarchicalSubject`
 
 **Command-line flags (relevant):**
 - `--people`  
   Enable syncing of person names and canonical person metadata (included in `--all`).
-- `--only_new` / `--dry_run`  
-  (General flags) Preview or skip files without metadata changes.
+- `--dry_run`
+  Preview changes without writing. `--only_new` is accepted but is redundant.
 - `--resume` / `--clear-checkpoint`  
   (General flags) Continue or reset progress between runs.
 
@@ -342,13 +254,18 @@ Syncing detected people writes person names (when available) into several metada
 **Examples:**
 ```bash
 # Sync only people names
-python3 immich_ultra_sync.py --people
+python3 script/immich_ultra_sync.py --people
 
 # Preview what would change (no writes)
-python3 immich_ultra_sync.py --people --dry_run --only_new
+python3 script/immich_ultra_sync.py --people --dry_run
 ```
 
+## Tags
 
+The `--tags` mode syncs Immich tags to `Keywords`, `XMP-dc:Subject`,
+`XMP-digiKam:TagsList`, and `XMP:HierarchicalSubject`. Values are sorted for
+stable comparisons. Person and album hierarchy values are handled by their
+own modes. Tags are included in `--all`.
 
 ## GPS
 
@@ -363,8 +280,8 @@ GPS coordinates from Immich are written back into standard EXIF GPS tags so maps
 **Command-line flags (relevant):**
 - `--gps`  
   Enable syncing of GPS coordinates (included in `--all`).
-- `--only_new` / `--dry_run`  
-  (General flags) Preview or skip files without metadata changes.
+- `--dry_run`
+  Preview changes without writing. `--only_new` is accepted but redundant.
 
 **Notes:**
 - Coordinates are written in EXIF format appropriate for the file type.
@@ -373,10 +290,10 @@ GPS coordinates from Immich are written back into standard EXIF GPS tags so maps
 **Examples:**
 ```bash
 # Sync GPS coordinates
-python3 immich_ultra_sync.py --gps
+python3 script/immich_ultra_sync.py --gps
 
 # Sync GPS coordinates but do not write files (dry run)
-python3 immich_ultra_sync.py --gps --dry_run
+python3 script/immich_ultra_sync.py --gps --dry_run
 ```
 
 
@@ -391,8 +308,8 @@ Captions and descriptions from Immich are synced into IPTC/XMP caption fields.
 **Command-line flags (relevant):**
 - `--caption`  
   Enable syncing of captions/descriptions (included in `--all`).
-- `--only_new` / `--dry_run`  
-  (General flags) Preview or skip files without metadata changes.
+- `--dry_run`
+  Preview changes without writing. `--only_new` is accepted but redundant.
 
 **Environment variables:**
 - `CAPTION_MAX_LEN` — Maximum caption length before truncation (default: `2000`).
@@ -404,80 +321,28 @@ Captions and descriptions from Immich are synced into IPTC/XMP caption fields.
 **Examples:**
 ```bash
 # Sync captions from Immich
-python3 immich_ultra_sync.py --caption
+python3 script/immich_ultra_sync.py --caption
 
 # Preview caption changes only
-python3 immich_ultra_sync.py --caption --dry_run --only_new
+python3 script/immich_ultra_sync.py --caption --dry_run
 ```
 
 
 ## Time
 
-This module syncs capture timestamps from Immich into standard EXIF/XMP date fields using **oldest-date selection**: the earliest valid date from multiple metadata sources is chosen deterministically and written to a broad set of target fields for maximum compatibility.
-
-**Source priority (oldest wins):**
-1. `EXIF:DateTimeOriginal` (API: `exifInfo.dateTimeOriginal`)
-2. `EXIF:CreateDate` (API: `exifInfo.dateTimeCreated`)
-3. `EXIF:ModifyDate` (API: `exifInfo.modifyDate`)
-4. `File:FileCreateDate` (API: `fileCreatedAt`)
-5. `File:FileModifyDate` (API: `fileModifiedAt`)
-6. **Fallback:** Date extracted from filename (patterns: `YYYYMMDD`, `YYYY-MM-DD`, `YYYY_MM_DD`, `IMG_YYYYMMDD_HHMMSS`, etc.)
-
-**Target fields written:**
-
-| Target Tag | Format | Example |
-|---|---|---|
-| `AllDates` (EXIF: DateTimeOriginal / CreateDate / ModifyDate) | `YYYY:MM:DD HH:MM:SS` | `2024:01:15 10:30:45` |
-| `XMP:CreateDate` | `YYYY:MM:DD HH:MM:SS` | `2024:01:15 10:30:45` |
-| `XMP:ModifyDate` | `YYYY:MM:DD HH:MM:SS` | `2024:01:15 10:30:45` |
-| `XMP:MetadataDate` | `YYYY:MM:DD HH:MM:SS` | `2024:01:15 10:30:45` |
-| `IPTC:DateCreated` | `YYYY-MM-DD` | `2024-01-15` |
-| `IPTC:TimeCreated` | `HH:MM:SS` | `10:30:45` |
-| `QuickTime:CreateDate` | ISO 8601 | `2024-01-15T10:30:45` |
-| `QuickTime:ModifyDate` | ISO 8601 | `2024-01-15T10:30:45` |
-| `FileCreateDate` | ISO 8601 | `2024-01-15T10:30:45` |
-| `FileModifyDate` | ISO 8601 | `2024-01-15T10:30:45` |
-| `XMP-photoshop:DateCreated` | `YYYY-MM-DD` | `2024-01-15` |
-
-**Filename fallback patterns:**
-- `IMG_20210615_123456.jpg` → `2021-06-15 12:34:56`
-- `photo_2021-06-15.jpg` → `2021-06-15 00:00:00`
-- `20210615.jpg` → `2021-06-15 00:00:00`
-
-**Command-line flags (relevant):**
-- `--time`  
-  Enable syncing of time/date metadata (included in `--all`).
-- `--only_new` / `--dry_run`  
-  (General flags) Preview or skip files without metadata changes.
-
-**Environment variables:**
-- `TZ` — Timezone used for date handling (default: `Europe/Berlin` unless overridden).
-
-**Notes / Cautions:**
-- Timezone handling: EXIF fields are written without timezone information (`YYYY:MM:DD HH:MM:SS`). QuickTime and File fields use ISO 8601 format which may include timezone if available.
-- Changing file EXIF timestamps can affect sorting in photo apps and may trigger re-indexing. Use `--dry_run` first to preview changes.
-- The tool logs which date source was selected for each asset (at DEBUG level).
-
-**Examples:**
-```bash
-# Sync timestamps
-python3 immich_ultra_sync.py --time
-
-# Preview timestamp updates
-python3 immich_ultra_sync.py --time --dry_run --only_new
-```
+Time synchronization is currently disabled in `build_exif_args()`. The CLI
+still accepts `--time`, and `--all` includes that mode, but neither currently
+writes date metadata. Do not rely on this branch to apply Immich date changes.
 
 
 ## Rating & Favorites
 
 Star ratings and favorites are now tracked **independently** in the file metadata, for full compatibility with third-party image management tools (Windows Explorer, Lightroom, digiKam, Darktable, XnView, etc.).
 
-**Star Rating (0–5) fields:**
+**Star Rating (0–5) fields currently written:**
 
 | Target Tag | Description |
 |---|---|
-| `XMP:Rating` | XMP standard star rating |
-| `MicrosoftPhoto:Rating` | Windows Explorer compatibility |
 | `Rating` | Generic EXIF rating (for broad compatibility) |
 | `RatingPercent` | Percentage (rating × 20, e.g. 3 stars = 60%) |
 
@@ -489,25 +354,20 @@ Star ratings and favorites are now tracked **independently** in the file metadat
 
 **Favorite logic:**
 - If `isFavorite=true` → set `XMP:Label=Favorite`
-- If `isFavorite=false` → leave `XMP:Label` unchanged (not deleted)
-
-**Why we don't delete the label:**
-- `XMP:Label` can be used for other purposes (color coding: "Red", "Green", "Select", etc.)
-- ExifTool 13.25 does not support the `XMP:Favorite` tag (non-standard extension)
-- Deleting labels might cause compatibility issues with other tools
+- If `isFavorite=false` → clear `XMP:Label`
 
 **Favorite/Heart fields (independent of star rating):**
 
 | Target Tag | Value |
 |---|---|
 | `XMP:Label` | `Favorite` (if favorited), empty (if not) |
-**Note:** We only set `XMP:Label=Favorite` when a file is favorited. When not favorited, the label is left unchanged to preserve other potential label values (e.g., color coding).
+**Note:** A non-favorite clears `XMP:Label`; use a separate metadata field for custom color labels.
 
 **Command-line flags (relevant):**
 - `--rating`  
   Enable syncing of favorites/ratings (included in `--all`).
-- `--only_new` / `--dry_run`  
-  (General flags) Preview or skip files without metadata changes.
+- `--dry_run`
+  Preview changes without writing. `--only_new` is accepted but redundant.
 
 **Notes:**
 - Star rating and favorite status are written independently. A photo can be a favorite without a 5-star rating, or have a star rating without being a favorite.
@@ -517,13 +377,13 @@ Star ratings and favorites are now tracked **independently** in the file metadat
 **Examples:**
 ```bash
 # Sync favorites and ratings
-python3 immich_ultra_sync.py --rating
+python3 script/immich_ultra_sync.py --rating
 
 # Preview rating updates only
-python3 immich_ultra_sync.py --rating --dry_run --only_new
+python3 script/immich_ultra_sync.py --rating --dry_run
 ```
 
-General reminder: the `--all` flag enables the core modules (`people`, `gps`, `caption`, `time`, `rating`) for convenience, but opt-in features such as `--albums` and `--face_coordinates` must be enabled explicitly.
+General reminder: `--all` enables `people`, `gps`, `caption`, `time`, `rating`, and `tags`. Time is currently inactive; `--albums` and `--face_coordinates` remain opt-in.
 
 
 ## Album Synchronization
@@ -542,19 +402,19 @@ The `--albums` flag enables syncing of Immich album assignments into XMP metadat
 When `--albums` is enabled, the script maintains a persistent cache of album assignments:
 - **Cache TTL**: By default, the cache is valid for 24 hours (`IMMICH_ALBUM_CACHE_TTL`). Within this period, the script uses the cached data instead of fetching from the API.
 - **Stale Fallback**: If the API fetch fails, the script attempts to use stale cache data up to 7 days old (`IMMICH_ALBUM_CACHE_MAX_STALE`) as a fallback.
-- **Cache Location**: The cache is stored as `.immich_album_cache.json` in the current directory with file permissions set to `0o600` (owner read/write only).
+- **Cache Location**: The cache and last-run state are stored in the repository's `config/` directory (at `/app/config` in the container).
 - **Clearing Cache**: Use `--clear-album-cache` to force a fresh fetch from the API, ignoring any existing cache.
 
 **Example:**
 ```bash
 # First run fetches from API and caches the result
-python3 immich_ultra_sync.py --all --albums
+python3 script/immich_ultra_sync.py --all --albums
 
 # Subsequent runs within 24 hours use the cache (much faster)
-python3 immich_ultra_sync.py --all --albums
+python3 script/immich_ultra_sync.py --all --albums
 
 # Force fresh fetch by clearing the cache
-python3 immich_ultra_sync.py --all --albums --clear-album-cache
+python3 script/immich_ultra_sync.py --all --albums --clear-album-cache
 ```
 
 ## Face Coordinates (MWG-RS)
@@ -564,18 +424,21 @@ The `--face_coordinates` flag enables syncing of Immich face detection bounding 
 **How it works:**
 - Immich provides pixel bounding boxes (X1/Y1/X2/Y2) and image dimensions for each detected face
 - The script converts these to normalized MWG-RS coordinates (center X/Y, width, height in 0–1 range)
-- Each region is written with `Type=Face` and `Name=<person name>`
+- Regions are written as MWG-RS `RegionInfo` and MPRI `RegionInfoMP`, with `Type=Face` and `Name=<person name>`
 
 **Notes:**
 - `--face_coordinates` is opt-in and not included in `--all`
 - Requires Immich API to return face bounding box data in the asset details (available in recent Immich versions)
 - Unnamed persons are skipped
+- Stale face regions are cleared when the API returns no named face regions
 
 ## Backup
 
-This tool includes comprehensive backup functionality for your Immich instance, including database and library backups.
+Separate backup scripts are present under `script/backup/`, but the current web
+Compose service is not a backup container: it does not install the PostgreSQL
+client or `rsync`, and it does not mount backup destinations.
 
-### Features
+### Separate backup-script capabilities
 
 - Automated database backups using existing Immich backups or direct PostgreSQL dumps
 - Full library backup with rsync
@@ -583,26 +446,18 @@ This tool includes comprehensive backup functionality for your Immich instance, 
 - Cron job automation
 - Backup verification and manifest
 
-### Quick Start
-
-1. Mount your backup drive (e.g., USB) to `/mnt/usb-backup` or set `BACKUP_TARGET` environment variable.
-
-2. Run the backup script:
-
-```bash
-docker exec immich-metadata-sync /app/script/immich-backup.sh
-```
-
-3. For automated backups, set up cron jobs using the provided scripts in `script/backup/`.
-
-See `script/backup/BACKUP_SETUP.md` for detailed setup instructions.
+These scripts are not provided by the current web Compose service. It does not
+include the PostgreSQL client or `rsync`, nor does it mount database or backup
+destinations. Do not execute them in the web container; build and configure a
+separate backup image first. See `script/backup/BACKUP_SETUP.md` for the legacy
+setup requirements.
 
 ---
 
 ## Documentation
 
 - **Docker environment setup:** [runbook.md](runbook.md)  
-- **Script reference:** [doc/immich-metadata-sync.md](doc/immich-metadata-sync.md)  
+- **Technische Dokumentation:** [doc/de/immich-metadata-sync.md](doc/de/immich-metadata-sync.md) (German)
 - **Web Interface documentation:** [web/README.md](web/README.md)  
   - German: [web/doc/de/README.md](web/doc/de/README.md)
 - **German documentation:** see [doc/de](doc/de/)
@@ -627,7 +482,7 @@ See `script/backup/BACKUP_SETUP.md` for detailed setup instructions.
 - The script now performs automatic validation of `IMMICH_PHOTO_DIR` at startup
 - If the directory doesn't exist or is empty, the script will exit with helpful error messages
 - During processing, if >90% of assets have "file not found" errors, the script will log warnings about potential mount/configuration issues
-- Ensure `PHOTO_DIR` points to the correct library mount
+- Ensure `IMMICH_PHOTO_DIR` points to the correct library mount
 - Check path segments configuration (`IMMICH_PATH_SEGMENTS`)
 - Verify Docker volume mounts match your `IMMICH_PHOTO_DIR` configuration
 - Example: If Immich stores files in `/mnt/media/library` on the host, use volume mount `/mnt/media/library:/library` and set `IMMICH_PHOTO_DIR=/library`
@@ -639,22 +494,9 @@ See `script/backup/BACKUP_SETUP.md` for detailed setup instructions.
 - Example: For path `library/user/2024/photo.jpg` with `IMMICH_PHOTO_DIR=/library`, set `IMMICH_PATH_SEGMENTS=3`
 
 **Performance issues:**
-- Use `--only_new` to skip already-synced files
+- Change detection always skips fields already matching Immich; `--only_new` is redundant
 - Enable album cache to reduce API calls
 - Adjust batch size via `IMMICH_ASSET_BATCH_SIZE`
-
-**`--only_new` skips files that should be updated:**
-- **Symptom:** Files with changed metadata (e.g., new ratings in Immich) are skipped
-- **Cause:** Bug in versions < 1.6 where `--only_new` skipped all files with any metadata
-- **Solution:** 
-  - Upgrade to v1.6+ or run without `--only_new` flag
-  - Use `--dry_run` to preview which files would be updated
-
-**XMP:Favorite is not supported:**
-- **Issue:** ExifTool 13.25 does not recognize the `XMP:Favorite` tag as a standard XMP field
-- **Workaround:** We use `XMP:Label=Favorite` instead, which is widely supported by photo management tools (Lightroom, digiKam, Darktable, etc.)
-- **Note:** Immich stores favorite status in its database; EXIF sync uses `XMP:Label` for compatibility with third-party tools
-
 
 ## Development
 
@@ -664,20 +506,22 @@ The project has been refactored into modules for better maintainability:
 
 ```
 script/
-├── immich-ultra-sync.py  # Main orchestration script
+├── immich_ultra_sync.py  # Main orchestration script
 ├── utils.py              # Utility functions and constants
 ├── api.py                # API-related functions and RateLimiter
+├── debug_single_asset.py # Single-asset debugging helper
 └── exif.py               # EXIF/XMP metadata handling
 
-web/                      # Optional web interface (v2.0+)
+web/                      # Optional web interface
 ├── web_interface.py      # Flask application
 ├── templates/
 │   └── index.html        # Browser UI
 ├── requirements.txt      # Web-specific dependencies
-├── Dockerfile            # Build from repo root: docker build -f web/Dockerfile .
-├── docker-compose.yml    # Ready-to-use Compose stack
+├── Dockerfile            # Web image (Gunicorn)
 ├── README.md             # Web interface documentation (English)
 └── doc/de/README.md      # Web interface documentation (German)
+
+docker-compose.yml        # Single root deployment stack for the web service
 ```
 
 ### Running Tests
@@ -693,8 +537,8 @@ python -m unittest discover -s tests -p "test_*.py" -v
 ### Maintenance Notes
 
 - ExifTool stay-open mode and rate limiting keep performance high while avoiding API overload
-- Logs are written to `immich_ultra_sync.txt` in the script directory
-- Use `--only_new` for repeat runs to minimize disk writes
+- Logs are written to the configured `IMMICH_LOG_FILE`
+- Current metadata comparison skips writes when desired values are already present
 - The codebase follows modular design for easier maintenance and testing
 
 ## Contributing

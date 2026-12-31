@@ -23,30 +23,38 @@ Wichtige Besonderheiten:
 - **Sidecar-Dateien:** Falls du .xmp-Dateien (z. B. aus Lightroom oder DigiKam) mit hochlädst, werden diese ebenfalls zur Bestimmung des korrekten Datums herangezogen.
 - **Manuelle Korrektur:** Du kannst das Datum jedes Assets direkt in der Immich Web-Oberfläche oder App über das „Info“-Symbol (i) und dann „Datum bearbeiten“ manuell anpassen.
 
-**Zu Testzwecke** kann via Portainer ein "immich-metadata-sync-test" Container erstellt werden. Dies geschiet am einfachsten als Stack mit Eingabe über Web-Gui mit dieser [Compose-Datei](../../portainer-stack.yml). Es müssen dann nur noch diese Variablen gesetzt werden.
+Die obige Beschreibung betrifft Immichs eigene Zeitstempel-Ermittlung. Die
+Zeitsynchronisierung dieses Projekts ist im aktuellen Branch deaktiviert;
+`--time` schreibt derzeit keine Datumsfelder zurück.
+
+Die aktuelle Docker-Bereitstellung ist die Compose-Datei im Repository-Root
+([`docker-compose.yml`](../../docker-compose.yml)). Sie startet die Weboberfläche
+und mountet die Bibliothek nach `/mnt/Bilder_fotos_test`; der konfigurierte
+`IMMICH_PHOTO_DIR` muss dazu passen. Die frühere `portainer-stack.yml` wurde
+entfernt.
+```yaml
+IMMICH_INSTANCE_URL: "http://immich_server:2283"
+IMMICH_API_KEY: "<Immich-API-Schlüssel>"
 ```
-IMMICH_INSTANCE_URL=http://Immich-Instanz.de:2283
-IMMICH_API_KEY=xxxxxxeigener API Keyxxxxxxx    //Hinweis: über Kontoeinstellungen / API-Schlüssel / Neuer API-Schlüssel erzeugen
-LOG_FILE=/app/logs/immich_ultra_sync.txt
-IMMICH_PHOTO_DIR=/app/library
-IMMICH_PATH_SEGMENTS=4
-```
+
+`IMMICH_PHOTO_DIR` und `IMMICH_LOG_FILE` werden in Compose gesetzt. Die
+Pfadtiefe `IMMICH_PATH_SEGMENTS` muss zur tatsächlichen Ordnerstruktur der
+gemounteten Bibliothek passen. API-Schlüssel gehören nicht in Logs oder
+Quellcode.
 
 ***
 Die `--people`-Option in `immich_ultra_sync.py` synchronisiert erkannte Personennamen aus Immich in die EXIF/XMP-Metadaten der Mediendatei. Konkret:
 
 - **Was geschrieben wird:** Die Namen der mit dem Asset in Immich verknüpften Personen werden gesammelt und als komma-getrennte Liste (z. B. "Alice,Bob") in folgende Metadatenfelder geschrieben:
 
- - `XMP:Subject`
+- `XMP-dc:Subject` (hierarchisch unter `Personen/`)
 - `IPTC:Keywords`
-- `XMP-iptcExt:PersonInImage` 
+- `XMP-digiKam:TagsList`
+- `XMP:HierarchicalSubject`
   
-- **Wann geschrieben wird:** Das Skript schreibt/aktualisiert Metadaten nur, wenn:
-
-- Das Asset Personendaten in Immich hat (nicht-leere Liste von Namen).
-- Die aktuellen Metadaten in der Datei von den gewünschten Werten aus Immich abweichen.
-- `--only_new` nicht verwendet wird (was Dateien überspringt, die bereits beliebige EXIF-Daten haben).
-- Nicht im dry_run-Modus.
+- **Wann geschrieben wird:** Im normalen Schreibmodus und wenn die aktuellen
+  EXIF/XMP-Werte von den gewünschten Werten abweichen. Werte werden bei jedem
+  Lauf verglichen; `--only_new` aktiviert kein zusätzliches Verhalten.
 Das Skript vergleicht aktuelle vs. gewünschte Werte, indem es vorhandene Metadaten aus der Datei mit ExifTool's JSON-Ausgabe liest, beide Seiten normalisiert und auf Unterschiede prüft. Wenn sie übereinstimmen, erfolgt kein Schreibvorgang.
 
 

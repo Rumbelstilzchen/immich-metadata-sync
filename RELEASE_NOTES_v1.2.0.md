@@ -39,13 +39,13 @@ The change detection system has been extended:
 
 ```bash
 # Sync people names and face coordinates
-python3 immich_ultra_sync.py --people --face_coordinates
+python3 script/immich_ultra_sync.py --people --face_coordinates
 
 # Sync all metadata plus face coordinates
-python3 immich_ultra_sync.py --all --face_coordinates
+python3 script/immich_ultra_sync.py --all --face_coordinates
 
 # Preview what would be synced (dry_run)
-python3 immich_ultra_sync.py --all --face_coordinates --dry_run --only_new
+python3 script/immich_ultra_sync.py --all --face_coordinates --dry_run --only_new
 ```
 
 ### 📝 MWG-RS Example Output

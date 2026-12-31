@@ -29,7 +29,8 @@ Die Weboberfläche kapselt das CLI-Skript in einer leichtgewichtigen
 [Flask](https://flask.palletsprojects.com/)-Anwendung und bietet:
 
 - ✅ Visuelles Status-Monitoring
-- ✅ Sync per Klick mit konfigurierbaren Optionen (dry_run, only_new, Alben, Gesichtskoordinaten)
+- ✅ Sync per Klick mit konfigurierbaren Optionen (dry_run, Tags, Alben, Gesichtskoordinaten)
+- ✅ Metadatenvergleich vor dem Schreiben; `only_new` bleibt aus Kompatibilitätsgründen sichtbar, ist aber redundant
 - ✅ Echtzeit-Log-Anzeige
 - ✅ REST-API (`/api/status`, `/api/sync`, `/api/logs`, `/health`)
 
@@ -42,13 +43,12 @@ web/
 ├── web_interface.py     # Flask-Anwendung
 ├── templates/
 │   └── index.html       # Single-Page-UI
-├── requirements.txt     # Python-Abhängigkeiten (Flask + CLI-Deps)
-├── Dockerfile           # Web-spezifisches Docker-Image (Build vom Repo-Root)
-├── docker-compose.yml   # Fertig konfigurierter Compose-Stack
+├── requirements.txt     # Python-Abhängigkeiten einschließlich Gunicorn
+├── Dockerfile           # Web-Image (Build-Kontext ist das Repository-Root)
 ├── README.md            # Englische Dokumentation
-└── doc/
-    └── de/
-        └── README.md    # Diese Datei (Deutsch)
+└── doc/de/README.md     # Diese Datei
+
+docker-compose.yml       # Einziger Compose-Stack im Repository-Root
 ```
 
 ---
@@ -82,38 +82,32 @@ Browser öffnen: **http://localhost:5000**
 
 ## Docker-Deployment
 
-Das Dockerfile muss vom **Repo-Root** aus gebaut werden, damit es sowohl
-`script/` als auch `web/` kopieren kann:
-
-### Build & Run mit Docker
-
 ```bash
-# Build (vom Repo-Root ausführen)
-docker build -f web/Dockerfile -t immich-metadata-sync-web .
-
-# Starten
-docker run -d \
-  --name immich-metadata-sync-web \
-  -p 5000:5000 \
-  -v /pfad/zur/bibliothek:/library \
-  -e IMMICH_INSTANCE_URL=http://deine-immich-instanz:2283 \
-  -e IMMICH_API_KEY=dein-api-schluessel \
-  -e IMMICH_PHOTO_DIR=/library \
-  -e FLASK_SECRET_KEY=sicherer-zufaelliger-schluessel \
-  -e TZ=Europe/Berlin \
-  immich-metadata-sync-web
+# FLASK_SECRET_KEY in der Compose-Umgebung setzen, dann im Repository-Root:
+docker compose config
+docker compose up -d --build
 ```
 
-### Betrieb mit Docker Compose
+Die einzige Compose-Datei ist `docker-compose.yml` im Repository-Root. Sie
+baut `web/Dockerfile` aus dem Branch `faces_are_missing`, startet Gunicorn auf
+Container-Port `8097` und stellt die Oberfläche unter `http://localhost:8098`
+bereit. Bind-Mount-Pfade beziehen sich auf das Verzeichnis der Compose-Datei.
 
-```bash
-# Werte in web/docker-compose.yml anpassen, dann:
-docker compose -f web/docker-compose.yml up -d
-```
+Voraussetzungen des Compose-Stacks:
 
-> **Hinweis:** `docker compose` löst Pfade relativ zur Compose-Datei auf.
-> Der Build-Kontext ist auf `..` (Repo-Root) gesetzt, damit das Dockerfile
-> auf `script/` und `web/` zugreifen kann.
+- `sync_config/immich-sync.yaml` mit `IMMICH_INSTANCE_URL` und `IMMICH_API_KEY`.
+- Das Verzeichnis `sync_config/` muss dauerhaft und schreibbar sein; dort
+  liegen auch Album-Cache und letzter Laufzeitpunkt.
+- Das externe Volume `smb-docker-volume-fotos-test` muss vorhanden und
+  schreibbar sein. Es wird nach `/mnt/Bilder_fotos_test` gemountet. Bei einer
+  anderen Bibliothek müssen Volume und `IMMICH_PHOTO_DIR` zusammen angepasst
+  werden.
+- `./logs` speichert Logs dauerhaft. `FLASK_SECRET_KEY` außerhalb des
+  Repositories setzen.
+
+Das Medien-Volume ist schreibbar. Vor Schreibläufen ein Backup erstellen und
+zuerst einen Trockenlauf durchführen. Compose plant keine wiederkehrenden
+Synchronisierungen; der Sync wird manuell über die Oberfläche gestartet.
 
 ---
 
@@ -123,14 +117,14 @@ Alle Einstellungen werden über Umgebungsvariablen übergeben:
 
 | Variable | Beschreibung | Standard |
 |---|---|---|
-| `IMMICH_INSTANCE_URL` | **Pflicht.** URL zur Immich-Instanz | – |
-| `IMMICH_API_KEY` | **Pflicht.** API-Schlüssel aus den Immich-Einstellungen | – |
-| `IMMICH_PHOTO_DIR` | Einhängepunkt der Fotobibliothek im Container | `/library` |
+| `IMMICH_INSTANCE_URL` | **Pflicht.** URL zur Immich-Instanz; in Compose aus `sync_config/immich-sync.yaml` | – |
+| `IMMICH_API_KEY` | **Pflicht.** API-Schlüssel; in Compose aus der Konfigurationsdatei | – |
+| `IMMICH_PHOTO_DIR` | Pfad der gemounteten Fotobibliothek | In Compose `/mnt/Bilder_fotos_test` |
 | `TZ` | Zeitzone für korrekte Datumsbehandlung | `Europe/Berlin` |
-| `IMMICH_LOG_FILE` | Pfad zur Sync-Logdatei | `<repo-root>/immich_ultra_sync.txt` |
-| `FLASK_HOST` | Bind-Adresse | `127.0.0.1` (lokal); `0.0.0.0` in Docker |
-| `FLASK_PORT` | Listening-Port | `5000` |
-| `FLASK_SECRET_KEY` | Session-Geheimnis – **in Produktion ändern!** | Entwicklungs-Platzhalter |
+| `IMMICH_LOG_FILE` | Pfad zur Sync-Logdatei | In Compose `/app/logs/immich_ultra_sync.txt` |
+| `FLASK_HOST` | Host des lokalen Flask-Entwicklungsservers | `127.0.0.1` |
+| `FLASK_PORT` | Webserver-Port | Lokal `5000`, in Compose `8097` |
+| `FLASK_SECRET_KEY` | In Compose erforderlich; geheim halten und nicht einchecken | Nicht gesetzt |
 | `FLASK_DEBUG` | Flask-Debug-Modus aktivieren | `false` |
 
 ---
@@ -139,11 +133,9 @@ Alle Einstellungen werden über Umgebungsvariablen übergeben:
 
 > ⚠️ Die Weboberfläche verfügt über **keine eingebaute Authentifizierung**.
 
-- **Lokale Nutzung:** Der Server bindet standardmäßig an `127.0.0.1` (nur localhost).
-- **Docker / Netzwerkbetrieb:** Mit `FLASK_HOST=0.0.0.0` wird die Oberfläche auf
-  allen Netzwerkschnittstellen verfügbar. Dies sollte nur in vertrauenswürdigen
-  Netzwerken oder hinter einem Reverse-Proxy mit Authentifizierung geschehen
-  (z. B. Nginx mit Basic Auth oder OAuth2 Proxy).
+- **Lokale Nutzung:** `python3 web/web_interface.py` verwendet den Flask-Entwicklungsserver und bindet standardmäßig an `127.0.0.1`.
+- **Docker:** Der Container verwendet Gunicorn; Compose veröffentlicht den Host-Port ausschließlich auf `127.0.0.1`.
+- Die Oberfläche nicht ungeschützt für andere Hosts freigeben. Für Fernzugriff einen authentifizierten Reverse-Proxy verwenden.
 - **`FLASK_SECRET_KEY` immer setzen** – und zwar auf einen langen, zufälligen Wert
   bei jeder Verwendung außerhalb des lokalen Entwicklungsrechners.
 - Sync-Vorgänge laufen **synchron** innerhalb des HTTP-Requests – daher am besten

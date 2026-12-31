@@ -1,142 +1,101 @@
-# Immich Metadata Sync – Technische Dokumentation 
-*(Script v1.5)*
+# Immich Metadata Sync – technische Dokumentation
 
-Diese Dokumentation beschreibt Aufbau, Konfiguration und Ablauf des Skripts `immich_ultra_sync.py` im Ordner `/immich-metadata-sync/script/`. Ziel ist es, Immich-Metadaten (Personen, GPS, Beschreibungen, Zeitstempel, Rating, Alben, Gesichtskoordinaten) verlustfrei in die Originaldateien zurückzuschreiben.
+Diese Dokumentation beschreibt den aktuellen Branch `faces_are_missing`.
+`script/immich_ultra_sync.py` liest Immich-Metadaten und schreibt unterstützte
+Änderungen mit ExifTool in die gemounteten Mediendateien.
 
-Für detaillierte Informationen siehe die englische README.md im Hauptverzeichnis.
+## Architektur
 
-## Architektur und Modularisierung
-
-Das Projekt wurde in mehrere Module aufgeteilt für bessere Wartbarkeit:
-
-### Modulstruktur
-```
+```text
 script/
-├── immich-ultra-sync.py  # Hauptskript (Orchestrierung)
-├── utils.py              # Hilfsfunktionen und Konstanten
-├── api.py                # API-bezogene Funktionen und RateLimiter
-└── exif.py               # EXIF/XMP-Metadaten-Verwaltung
+├── immich_ultra_sync.py  # CLI und Ablaufsteuerung
+├── api.py                # Immich-API, Asset-Details und Albumdaten
+├── exif.py               # EXIF/XMP-Lesen, Vergleichen und Schreiben
+├── utils.py              # Konfiguration, Pfade, Logs und persistenter Zustand
+└── debug_single_asset.py # Manueller Einzelasset-Test
+
+web/
+├── web_interface.py      # Optionale Flask-Oberfläche
+├── Dockerfile            # Web-Image mit Gunicorn
+└── templates/            # UI
+
+docker-compose.yml        # Einziger Compose-Stack im Repository-Root
 ```
 
-### Module-Beschreibung
-- **`utils.py`**: Enthält alle globalen Konstanten, LogLevel-System, allgemeine Hilfsfunktionen (Logging, Checkpoint, Konfiguration, Album-Cache, Pfad-Validierung)
-- **`api.py`**: RateLimiter-Klasse, API-Aufrufe, Asset-Abruf, Batch-Operationen
-- **`exif.py`**: ExifToolHelper-Klasse (stay-open mode), EXIF-Werte auslesen/schreiben, Normalisierung, MWG-RS-Konvertierung
-- **`immich_ultra_sync.py`**: Hauptlogik (process_asset, CLI-Parsing, main-Funktion)
+## Konfiguration und Verarbeitung
 
-## Datenfluss
-1. **Konfiguration & Startparameter**  
-   - Umgebungsvariablen/Konfigdateien (`--config` unterstützt INI, `.env`, JSON):  
-     - `IMMICH_INSTANCE_URL` (ohne abschließenden `/api`, wird intern ergänzt/fallback)  
-     - `IMMICH_API_KEY`  
-     - `IMMICH_PHOTO_DIR` (Standard `/library`, interner Mount mit Fotos)  
-     - `IMMICH_LOG_FORMAT=json` oder `IMMICH_STRUCTURED_LOGS=true` für strukturierte JSON-Logs  
-   - CLI-Flags: `--all`, `--people`, `--gps`, `--caption`, `--time`, `--rating`, `--albums`, `--face_coordinates`, `--dry_run`, `--only_new`, `--resume`, `--clear-checkpoint`, `--clear-album-cache`, `--log-level`, `--help`.
+- `IMMICH_INSTANCE_URL` und `IMMICH_API_KEY` werden aus der Umgebung oder der
+  Konfigurationsdatei `config/immich-sync.yaml` gelesen. Unterstützt werden
+  YAML, INI, `.env` und JSON.
+- `IMMICH_PHOTO_DIR` bestimmt den Mountpunkt der Bibliothek (Standard
+  `/library`). `IMMICH_PATH_SEGMENTS` legt fest, wie viele abschließende
+  Komponenten aus Immichs `originalPath` unter diesem Mount gesucht werden.
+- Vor einem Schreibzugriff wird der Pfad validiert. ExifTool vergleicht aktuelle
+  Dateimetadaten mit den gewünschten Werten; übereinstimmende Werte werden
+  nicht erneut geschrieben. Das geschieht unabhängig von `--only_new`, das nur
+  aus Kompatibilitätsgründen weiter akzeptiert wird.
+- Album-Cache und letzter Laufzeitpunkt liegen im Repository-Verzeichnis
+  `config/` (im Webcontainer `/app/config`). Der Mount muss dauerhaft und
+  schreibbar sein.
 
-2. **Asset-Ermittlung** (`api.py`)  
-   - POST `/{api}/search/metadata` liefert Asset-Liste.  
-   - Batch-Endpoint (`/assets/batch`) für effizientes Abrufen von Asset-Details
-   - Fallback auf einzelne GET `/assets/{id}` bei fehlender Batch-Unterstützung
+### Aktive Metadatenmodi
 
-3. **Pfad-Mapping** (`utils.py`)  
-   - `originalPath` wird auf Containerpfad gemappt (`PHOTO_DIR/<Jahr>/<Monat>/<Datei>` anhand der letzten 3 Pfadsegmente).  
-   - Existenzcheck verhindert Schreibversuch auf fehlende Dateien.
-   - Sicherheitsprüfungen gegen Path-Traversal-Angriffe
+| Modus | Aktuelle Ausgabe |
+|---|---|
+| `people` | Personennamen als `Keywords`, `XMP-dc:Subject`, `XMP-digiKam:TagsList` und `XMP:HierarchicalSubject` mit `Personen/`-Hierarchie |
+| `tags` | Immich-Tags in `Keywords`, `XMP-dc:Subject`, `XMP-digiKam:TagsList` und `XMP:HierarchicalSubject` |
+| `gps` | `GPSLatitude`, `GPSLongitude` und – sofern vorhanden – `GPSAltitude` |
+| `caption` | `XMP-dc:Description`, `EXIF:ImageDescription` und `IPTC:Caption-Abstract`; leere Immich-Beschreibungen werden gelöscht |
+| `rating` | `Rating`, `RatingPercent` und Favoritenstatus über `XMP:Label` |
+| `albums` | Albumdaten aus der API in Event-, Album-, Kommentar- und hierarchischen Keyword-Feldern |
+| `face_coordinates` | Gesichtsregionen als MWG-RS `RegionInfo` und `RegionInfoMP`; leere Regionsdaten löschen vorhandene Regions-Tags |
 
-4. **Exif-Argumente bauen** (`exif.py` - `build_exif_args`)  
-   - People → `XMP:Subject`, `IPTC:Keywords`, `XMP-iptcExt:PersonInImage`  
-   - GPS → `GPSLatitude`, `GPSLongitude`, `GPSAltitude`  
-   - Caption → `XMP:Description`, `IPTC:Caption-Abstract`  
-   - Time → `DateTimeOriginal`, `CreateDate`, `XMP:CreateDate`, `XMP-photoshop:DateCreated`  
-   - Rating → `Rating` (Immich-Favorit → `5`, sonst `0`)  
-   - Albums → `XMP-iptcExt:Event`, `XMP:HierarchicalSubject`, `EXIF:UserComment`  
-   - Face Coordinates → `RegionInfo` (MWG-RS Regionen mit Gesichtskoordinaten)
+`--all` schaltet `people`, `gps`, `caption`, `time`, `rating` und `tags` ein.
+Alben und Gesichtskoordinaten müssen zusätzlich mit `--albums` bzw.
+`--face_coordinates` aktiviert werden. **Zeitsynchronisierung ist derzeit
+deaktiviert:** `--time` wird akzeptiert, schreibt aber keine Datumsfelder.
 
-5. **Ausführung** (`exif.py` - `ExifToolHelper`)  
-   - ExifTool im stay-open Modus für bessere Performance
-   - `--dry_run`: Nur Logging, kein Schreiben.  
-   - Regulär: `exiftool -overwrite_original <args> <file>`  
-   - `--only_new`: Prüft vorhandene EXIF-Werte und überspringt unveränderte Dateien
+## Docker-Betrieb
 
-6. **Logging** (`utils.py`)  
-   - Datei: `immich_ultra_sync.txt` im Skript-Verzeichnis.  
-   - Enthält Startparameter, Pfade mit Änderungen, Übersprünge und Fehler.
-   - Konfigurierbare Log-Level: DEBUG, INFO, WARNING, ERROR
+Die aktuelle Bereitstellung verwendet die Root-Datei
+[`docker-compose.yml`](../../docker-compose.yml) und
+[`web/Dockerfile`](../../web/Dockerfile). Das frühere Root-Dockerfile,
+`portainer-stack.yml` und `web/docker-compose.yml` sind entfernt. Details,
+Voraussetzungen und Sicherheitsgrenzen stehen im
+[`Runbook`](../../runbook.md).
 
-## Backup
+Der Compose-Stack startet eine manuell bediente Weboberfläche mit Gunicorn.
+`sync_config/immich-sync.yaml` enthält Immich-URL und API-Schlüssel. Der
+Medien-Mount ist schreibbar; vor dem ersten echten Lauf ist ein Trockenlauf
+und ein Backup erforderlich. Die Weboberfläche hat keine Authentifizierung
+und wird im Beispiel nur auf localhost veröffentlicht.
 
-Das Tool enthält umfassende Backup-Funktionalität für Ihre Immich-Instanz, einschließlich Datenbank- und Bibliotheks-Backups.
+Der Webcontainer ist kein Backupcontainer: PostgreSQL-Client, `rsync` und
+Backup-Ziel-Mounts fehlen. Die separaten Skripte unter `script/backup/`
+benötigen eine eigene Containerkonfiguration.
 
-Für detaillierte Informationen siehe die englische README.md und `script/backup/BACKUP_SETUP.md`.
+## CLI-Beispiele
 
-## CI/CD und Tests
+```bash
+# Vorschau der aktiven Standardmodi
+python3 script/immich_ultra_sync.py --all --dry_run
 
-Das Projekt verfügt nun über automatisierte Tests und CI/CD:
-- **Pytest-Workflow**: `.github/workflows/pytest.yml` führt Tests bei jedem Push/PR aus
-- **Test-Suite**: `tests/test_immich_ultra_sync.py` testet alle Kernfunktionen
-- **Python-Versionen**: Tests laufen auf Python 3.9, 3.10, 3.11, 3.12
+# Tags gezielt prüfen
+python3 script/immich_ultra_sync.py --tags --dry_run
 
-## Betriebs- und Deployment-Hinweise
-- **Abhängigkeiten**: Python 3, `requests`, `exiftool`.  
-- **Container**: Beispiel-Image siehe `immich-metadata-sync/dockerfile.yaml` (installiert exiftool + requests).  
-- **Netzwerk**: Container muss Immich-API erreichen; `IMMICH_INSTANCE_URL` kann mit/ohne `/api` angegeben werden (Fallback-Logik im Code).  
-- **Volumes**: Library muss unter `/library` (oder konfiguriertem `PHOTO_DIR`) gemountet werden.
+# Alben und Gesichtsregionen zusätzlich einbeziehen
+python3 script/immich_ultra_sync.py --all --albums --face_coordinates --dry_run
+```
 
-## Nutzung – Beispiele
-- Alle Module:  
-  ```bash
-  python3 immich_ultra_sync.py --all
-  ```
-- People + GPS, nur neue Ratings:  
-  ```bash
-  python3 immich_ultra_sync.py --people --gps --only_new
-  ```
-- Trockenlauf:  
-  ```bash
-  python3 immich_ultra_sync.py --all --dry_run
-  ```
-- Personen mit Gesichtskoordinaten:  
-  ```bash
-  python3 immich_ultra_sync.py --people --face_coordinates
-  ```
-- Alles inkl. Alben und Gesichtskoordinaten:  
-  ```bash
-  python3 immich_ultra_sync.py --all --albums --face_coordinates
-  ```
+`--dry_run` schreibt keine Mediendateien. Die Erkennung bereits passender
+Metadaten erfolgt auch ohne `--only_new`.
 
-## Fehlersuche
-- **Kein API-Response**: Prüfe `IMMICH_INSTANCE_URL`, API-Key, Netzwerk; das Skript versucht `/api`- und Root-Pfad.  
-- **Datei nicht gefunden**: 
-  - Das Skript validiert jetzt automatisch `IMMICH_PHOTO_DIR` beim Start
-  - Falls das Verzeichnis nicht existiert oder leer ist, bricht das Skript mit hilfreichen Fehlermeldungen ab
-  - Bei >90% "file not found"-Fehlern während der Verarbeitung werden automatisch Warnungen zu möglichen Mount-/Konfigurationsproblemen ausgegeben
-  - Stimmt das Mapping `/library/<jahr>/<monat>/<datei>` mit Immichs `originalPath`? Mount prüfen.
-  - Stelle sicher, dass Docker-Volume-Mounts mit deiner `IMMICH_PHOTO_DIR`-Konfiguration übereinstimmen
-  - Beispiel: Wenn Immich Dateien in `/mnt/media/library` speichert, verwende Volume-Mount `/mnt/media/library:/library` und setze `IMMICH_PHOTO_DIR=/library`
-- **Path-Segment-Fehler**:
-  - Bei >50% Path-Segment-Fehlern gibt das Skript detaillierte Hinweise zur Problembehebung aus
-  - Prüfe die Struktur von `originalPath` in Immich (sichtbar in Asset-Details)
-  - Setze `IMMICH_PATH_SEGMENTS` auf die Anzahl der Pfadkomponenten nach deinem Mount-Point
-  - Beispiel: Für Pfad `library/user/2024/photo.jpg` mit `IMMICH_PHOTO_DIR=/library`, setze `IMMICH_PATH_SEGMENTS=3`
-- **Keine People/GPS**: Immich-Asset hat evtl. keine erkannten Personen oder GPS-Daten; `change_list` bleibt leer → Datei wird übersprungen.  
-- **Langsame Läufe**: Nutze `--only_new` (wenn Rating aktiviert) oder `--dry_run` zum Testen.
+## Fehlerdiagnose und Sicherheit
 
-## Sicherheit & Best Practices
-- `--dry_run` für Tests nutzen.  
-- `-overwrite_original` verhindert Backup-Dateien.  
-- Timeout/Fehlertoleranz bei API-Calls; Script bricht nicht bei Einzel-Fehlern ab.  
-- Rating-Check minimiert unnötige Schreibzugriffe.
-
-## Änderungsprotokoll (Script v1.4)
-- **Modularisierung**: Code in separate Module aufgeteilt (utils.py, api.py, exif.py)
-- **CI/CD**: Automatisierte Tests mit pytest über GitHub Actions
-- **Verbesserte Dokumentation**: Strukturierte README mit Abschnitten für Features, Installation, Nutzung, Troubleshooting
-- **Album-Cache**: Persistenter Cache für Album-Informationen mit TTL und Stale-Fallback
-- **ExifTool stay-open**: Performante EXIF-Verarbeitung im stay-open Modus
-- **Konfiguration & Logging**: `.env`/JSON-Config-Support und optionale strukturierte JSON-Logs mit Metriken
-- Robustere API-Aufrufe mit Fallback `/api`.  
-- Module: People, GPS, Caption, Time, Rating, Albums, Face Coordinates (MWG-RS).  
-- Smart-Skip für alle Metadaten (`--only_new`).  
-- Logging erweitert (Start/Finish, Pfade, Fehler, konfigurierbare Log-Level).  
-- Gesichtserkennungs-Koordinaten als MWG-RS-Regionen (opt-in via `--face_coordinates`).  
-- Album-Sync mit persistentem Cache und TTL.
+- Bei fehlenden Dateien Mountpunkt und `IMMICH_PATH_SEGMENTS` mit Immichs
+  `originalPath` vergleichen.
+- Bei API-Fehlern URL, API-Schlüssel und Docker-Netzwerk prüfen.
+- Das Medien-Volume benötigt Schreibrechte für echte Synchronisierungen.
+- API-Schlüssel nicht in Skripte oder Images einbetten.
+- Änderungen an Originaldateien können Immichs Dateihash verändern; bei Bedarf
+  anschließend einen Offline Assets Scan ausführen.

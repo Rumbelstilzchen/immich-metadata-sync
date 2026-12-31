@@ -1,25 +1,40 @@
-version: '3.8'
-
 services:
-  immich-metadata-sync:
-    image: germanlion67/immich-metadata-sync:latest
-    container_name: immich-metadata-sync
-    user: app  # Non-root user from Dockerfile
-    # restart: unless-stopped # inactive=loop runs exactly 1x / active=runs permanently as a loop (FOR TEST PURPOSES ONLY)
+  immich-metadata-sync-web:
+    build:
+      context: https://github.com/Rumbelstilzchen/immich-metadata-sync.git#faces_are_missing
+      dockerfile: web/Dockerfile
+      args:
+        APP_SOURCE_ROOT: ./
+    container_name: immich-metadata-sync-web_test
+    ports:
+      # The web UI has no authentication. Keep it on localhost unless it is
+      # protected by an authenticated reverse proxy.
+      - "127.0.0.1:8098:8097"
     volumes:
-      - /home/immich/immich-library/library:/library  # Mount your photo library
-      - ./logs:/app/logs  # Optional: Persist logs
-      
-      # USB-Backup-Ziel (read-write) optional für Backup
-      - /mnt/usb-backup:/backup:rw
-    env_file:
-      - stack.env
+      # Contains immich-sync.yaml and persisted cache/last-run state.
+      - ./sync_config:/app/config
+      - smb-docker-volume-fotos-test:/mnt/Bilder_fotos_test:rw
+      - ./logs:/app/logs
+    environment:
+      IMMICH_PHOTO_DIR: /mnt/Bilder_fotos_test
+      IMMICH_LOG_FILE: /app/logs/immich_ultra_sync.txt
+      FLASK_HOST: 0.0.0.0
+      FLASK_PORT: "8097"
+      FLASK_DEBUG: "false"
+      FLASK_SECRET_KEY: "${FLASK_SECRET_KEY:?Set FLASK_SECRET_KEY before starting}"
+      TZ: Europe/Berlin
+    restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "--version"]  # Same check as in Dockerfile
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8097/health', timeout=5)"
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 40s
-    # Optional: Ports if your script later adds a web server
-    # ports:
-    #   - "8080:8080"
+      start_period: 15s
+
+volumes:
+  smb-docker-volume-fotos-test:
+    external: true

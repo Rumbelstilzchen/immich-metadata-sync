@@ -56,7 +56,7 @@ Enhancement suggestions are welcome! Please provide:
 
 1. Clone the repository:
    ```bash
-   git clone https://github.com/germanlion67/immich-metadata-sync.git
+   git clone https://github.com/Rumbelstilzchen/immich-metadata-sync.git
    cd immich-metadata-sync
    ```
 
@@ -114,10 +114,17 @@ The project follows a modular structure:
 
 ```
 script/
-├── immich-ultra-sync.py  # Main orchestration script
+├── immich_ultra_sync.py  # Main orchestration script
 ├── utils.py              # Utility functions and constants
 ├── api.py                # API-related functions
-└── exif.py               # EXIF/XMP metadata handling
+├── exif.py               # EXIF/XMP metadata handling
+└── debug_single_asset.py # Single-asset debugging utility
+
+web/
+├── Dockerfile            # Web image (Gunicorn)
+└── web_interface.py      # Optional browser interface
+
+docker-compose.yml        # Root Compose deployment for the web interface
 ```
 
 When adding new features:

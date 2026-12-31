@@ -30,7 +30,8 @@ The web interface wraps the CLI script in a lightweight [Flask](https://flask.pa
 application that provides:
 
 - ✅ Visual status monitoring
-- ✅ One-click sync with configurable options (dry_run, only_new, albums, face_coordinates)
+- ✅ One-click sync with configurable options (dry_run, tags, albums, face_coordinates)
+- ✅ Change detection before writing; `only_new` is retained in the UI for compatibility but is redundant
 - ✅ Real-time log viewing
 - ✅ REST API (`/api/status`, `/api/sync`, `/api/logs`, `/health`)
 
@@ -43,13 +44,12 @@ web/
 ├── web_interface.py     # Flask application
 ├── templates/
 │   └── index.html       # Single-page UI
-├── requirements.txt     # Python dependencies (Flask + CLI deps)
-├── Dockerfile           # Web-specific Docker image (build from repo root)
-├── docker-compose.yml   # Ready-to-use Compose stack
+├── requirements.txt     # Python dependencies, including Gunicorn
+├── Dockerfile           # Web image (build context is the repository root)
 ├── README.md            # This file (English)
-└── doc/
-    └── de/
-        └── README.md    # German documentation
+└── doc/de/README.md     # German documentation
+
+docker-compose.yml       # Single Compose deployment at the repository root
 ```
 
 ---
@@ -83,38 +83,31 @@ Open **http://localhost:5000** in your browser.
 
 ## Docker deployment
 
-The Dockerfile must be built from the **repository root** so it can copy both
-the `script/` and `web/` directories:
-
-### Build & run with Docker
-
 ```bash
-# Build (run from the repo root)
-docker build -f web/Dockerfile -t immich-metadata-sync-web .
-
-# Run
-docker run -d \
-  --name immich-metadata-sync-web \
-  -p 5000:5000 \
-  -v /path/to/your/immich-library:/library \
-  -e IMMICH_INSTANCE_URL=http://your-immich-instance:2283 \
-  -e IMMICH_API_KEY=your-api-key-here \
-  -e IMMICH_PHOTO_DIR=/library \
-  -e FLASK_SECRET_KEY=your-strong-random-secret \
-  -e TZ=Europe/Berlin \
-  immich-metadata-sync-web
+# Set FLASK_SECRET_KEY in the Compose environment, then run at the repository root:
+docker compose config
+docker compose up -d --build
 ```
 
-### Run with Docker Compose
+The root `docker-compose.yml` is the only Compose deployment file. It builds
+`web/Dockerfile` from the `faces_are_missing` branch, runs Gunicorn on container
+port `8097`, and publishes `http://localhost:8098`. Its bind-mount paths are
+relative to the root Compose file.
 
-```bash
-# Edit web/docker-compose.yml to set your values, then:
-docker compose -f web/docker-compose.yml up -d
-```
+The Compose stack expects:
 
-> **Note:** `docker compose` resolves paths relative to the compose file.
-> The build context is set to `..` (repo root) so the Dockerfile can access
-> both `script/` and `web/`.
+- `sync_config/immich-sync.yaml` with `IMMICH_INSTANCE_URL` and `IMMICH_API_KEY`.
+- A writable, persistent `sync_config/` mount; the application stores its
+  album cache and last-run state there.
+- The external media volume named `smb-docker-volume-fotos-test`, mounted at
+  `/mnt/Bilder_fotos_test`; update the volume and `IMMICH_PHOTO_DIR` together
+  for another library.
+- A persistent `./logs` directory and a `FLASK_SECRET_KEY` supplied outside
+  version control.
+
+The media mount is read-write. Back up the library and run a dry run before
+writing metadata. The web service is manually triggered; Compose does not
+schedule recurring syncs.
 
 ---
 
@@ -124,14 +117,14 @@ All configuration is passed via environment variables:
 
 | Variable | Description | Default |
 |---|---|---|
-| `IMMICH_INSTANCE_URL` | **Required**. URL to your Immich instance | – |
-| `IMMICH_API_KEY` | **Required**. API key from Immich user settings | – |
-| `IMMICH_PHOTO_DIR` | Path where the photo library is mounted | `/library` |
+| `IMMICH_INSTANCE_URL` | **Required**. URL to your Immich instance; read from `sync_config/immich-sync.yaml` in Compose | – |
+| `IMMICH_API_KEY` | **Required**. API key from Immich user settings; read from config in Compose | – |
+| `IMMICH_PHOTO_DIR` | Path where the photo library is mounted | `/mnt/Bilder_fotos_test` in Compose |
 | `TZ` | Timezone for correct date handling | `Europe/Berlin` |
-| `IMMICH_LOG_FILE` | Path to the sync log file | `<repo-root>/immich_ultra_sync.txt` |
-| `FLASK_HOST` | Host to bind to | `127.0.0.1` (local); `0.0.0.0` in Docker |
-| `FLASK_PORT` | Port to listen on | `5000` |
-| `FLASK_SECRET_KEY` | Session secret – **change in production** | dev placeholder |
+| `IMMICH_LOG_FILE` | Path to the sync log file | `/app/logs/immich_ultra_sync.txt` in Compose |
+| `FLASK_HOST` | Host for the local Flask development server | `127.0.0.1` |
+| `FLASK_PORT` | Web server port | `5000` locally; `8097` in Compose |
+| `FLASK_SECRET_KEY` | Required by Compose; set a unique secret outside version control | Not set |
 | `FLASK_DEBUG` | Enable Flask debug mode | `false` |
 
 ---
@@ -140,10 +133,9 @@ All configuration is passed via environment variables:
 
 > ⚠️ The web interface has **no built-in authentication**.
 
-- **Local use:** The server defaults to `127.0.0.1` (localhost only).
-- **Docker / network use:** Setting `FLASK_HOST=0.0.0.0` exposes the interface
-  to all interfaces. Only do this on a trusted network or behind a reverse proxy
-  that handles authentication (e.g., Nginx with Basic Auth or OAuth2 Proxy).
+- **Local use:** `python3 web/web_interface.py` uses Flask's development server and defaults to `127.0.0.1`.
+- **Docker use:** The container runs Gunicorn and binds internally; the Compose stack publishes the host port on `127.0.0.1` only.
+- Do not publish the unauthenticated UI to other hosts. Use an authenticated reverse proxy before remote access.
 - **Always set `FLASK_SECRET_KEY`** to a strong, random value in any non-local
   deployment.
 - Sync operations run **synchronously** inside the request – best suited for

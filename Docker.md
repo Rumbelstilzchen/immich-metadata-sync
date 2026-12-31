@@ -1,60 +1,34 @@
-Das Dockerfile definiert ein Multi-Stage Build für eine Python-Anwendung, die Metadaten synchronisiert. Es verwendet Python 3.11 und integriert ExifTool für Bildmetadaten.
+# Docker deployment
 
-```
-# Multi-Stage Build: Builder-Stage für Abhängigkeiten
-FROM python:3.11-slim AS builder
+The current branch has one application image definition: [`web/Dockerfile`](web/Dockerfile).
+The repository-root [`docker-compose.yml`](docker-compose.yml) builds that image
+from the `faces_are_missing` branch and runs the web interface with Gunicorn.
+There is no root Dockerfile or separate `web/docker-compose.yml`.
 
-# Installiere Build-Abhängigkeiten (z.B. exiftool)
-RUN apt-get update && apt-get install -y \
-    exiftool \
-    && rm -rf /var/lib/apt/lists/*
+## Configuration and volumes
 
-# Runtime-Stage: Schlankes finales Image
-FROM python:3.11-slim AS runtime
+- `sync_config/immich-sync.yaml` supplies `IMMICH_INSTANCE_URL` and `IMMICH_API_KEY`.
+  The mounted `/app/config` also stores the album cache and last-run state, so it
+  must be writable and persistent.
+- `IMMICH_PHOTO_DIR` is `/mnt/Bilder_fotos_test` in the current Compose example.
+  The named volume `smb-docker-volume-fotos-test` must exist and be writable;
+  adjust both the mount and `IMMICH_PHOTO_DIR` for another library.
+- Logs persist under `./logs/immich_ultra_sync.txt`.
+- `FLASK_SECRET_KEY` is required through the Compose environment.
 
-# Kopiere ExifTool-Binary und Perl-Module aus Builder-Stage
-COPY --from=builder /usr/bin/exiftool /usr/bin/exiftool
-COPY --from=builder /usr/lib/x86_64-linux-gnu /usr/lib/x86_64-linux-gnu
-COPY --from=builder /usr/share/perl5 /usr/share/perl5
-# Optional: Kopiere weitere @INC-Pfade, falls nötig (z.B. /etc/perl)
-COPY --from=builder /etc/perl /etc/perl
+Start the stack from the directory containing `docker-compose.yml`:
 
-# Installiere Python-Abhängigkeiten (ohne Cache für Sicherheit)
-RUN pip install --no-cache-dir requests tqdm
-
-# Erstelle non-root User für Sicherheit
-RUN useradd --create-home --shell /bin/bash app
-
-# Arbeitsverzeichnis setzen
-WORKDIR /app
-
-# Gib /app dem User app (für Schreibrechte auf Logs)
-RUN chown -R app:app /app
-
-# Kopiere das Haupt-Script aus dem Repository
-COPY script/immich-ultra-sync.py /app/immich-ultra-sync.py
-
-# Mache das Script ausführbar (noch als root)
-RUN chmod +x /app/immich-ultra-sync.py
-
-# Jetzt non-root User setzen
-USER app
-
-# Optional: Healthcheck (prüft, ob Python verfügbar ist; passe an, wenn du einen echten Endpoint hast)
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-  CMD python --version || exit 1
-
-# Standard-Command: Starte das Script mit Default-Args (Simulation)
-# CMD ["python", "/app/immich-ultra-sync.py", "--all", "--dry_run"]
-
-# Standard-Command: Starte das Script mit Default-Args
-CMD ["python", "/app/immich-ultra-sync.py", "--all"]
+```bash
+docker compose up -d --build
 ```
 
-## Überprüfung und Dokumentation
-- **Multi-Stage Build:** Effizient, da nur notwendige Binaries (ExifTool) aus der Builder-Stage kopiert werden, um das finale Image schlank zu halten.
-- **Sicherheit:** Verwendet einen non-root User (app), was Best Practice ist, um Privilegien zu minimieren.
-- **Abhängigkeiten:** Installiert requests und tqdm für HTTP-Anfragen und Fortschrittsbalken. ExifTool wird für Metadaten-Handling benötigt.
-- **Healthcheck:** Prüft die Python-Verfügbarkeit; könnte erweitert werden, um das Script zu testen.
-- **CMD:** Startet das Python-Script mit --all Flag, was wahrscheinlich alle Medien synchronisiert.
-- **Potenzielle Verbesserungen:** Der Healthcheck ist grundlegend; für Produktion könnte ein echter Endpoint hinzugefügt werden. Der kommentierte --dry_run CMD ist für Tests nützlich.
+The UI is published at `http://localhost:8098`. Its host binding is restricted
+to localhost because the web interface has no authentication. Use an
+authenticated reverse proxy before making it available to other hosts. The
+container healthcheck verifies the web `/health` endpoint; it does not prove a
+sync has completed.
+
+Metadata sync writes to the mounted originals. Back up the library and run a
+dry run before enabling writes. The current web image/Compose stack does not
+include the PostgreSQL client, `rsync`, or backup destination mounts required
+by the separate scripts in `script/backup/`.
